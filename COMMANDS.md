@@ -174,6 +174,23 @@ GUIでDを押すと、変更前後の既定ユーザー（名前・学生番号�
 
 `att schedule status` は LaunchAgent と `schedule.json` の起動時刻が一致しているか（設定ずれ時は `att schedule install` を案内）、別フォルダ移動などで旧 LaunchAgent が残っていないか、および自動実行の前提条件（`config.json`・`browser.headless == true`・既定ユーザー・Keychain パスワード・授業期間・有効な授業数）を表示します。フォルダ移動後に `install` / `remove` が拒否された場合は、表示される登録先パスと `launchctl bootout` / `rm` コマンドで旧設定を解除してから `att schedule install` を再実行してください。
 
+### CLI での予定操作
+
+| コマンド | 内容 |
+| --- | --- |
+| `att schedule status --json` | LaunchAgent、同期状態、授業期間、既定ユーザー、Keychain などの診断を `diagnostics` に返す |
+| `att schedule list` | ファイル順の授業番号、曜日、開始時刻、教室番号、授業名、有効・無効、登録時刻または範囲、授業期間、休講日を表示する |
+| `att schedule today` | 今日の授業と日付に応じて決まる登録時刻を表示する。休講日、期間外、授業なしも表示する |
+| `att schedule next` | 次の自動実行日時と授業を表示する。JSON の日時はローカル時刻の UTC オフセット付きで、予定がなければ `next` は `null` |
+| `att schedule skip DATE` | 休講日を追加する |
+| `att schedule unskip DATE` | 休講日を削除する |
+| `att schedule enable N` | 一覧の N 番の授業を有効にする |
+| `att schedule disable N` | 一覧の N 番の授業を無効にする |
+
+表の各コマンドは `--json` に対応します。番号は 1 から始まります。日付には `YYYY-MM-DD`、`M/D`、`M-D` を使えます。年を省略すると、授業期間内の該当日を使います。該当日が複数ある場合は年を含めて指定してください。
+
+すでに指定された状態なら成功を返し、JSON の `changed` は `false` になります。変更があれば稼働中の LaunchAgent を更新し、有効な授業がなくなれば停止します。予定を保存した後で反映に失敗すると終了コードは 1 になり、JSON の `changed: true` と `agent_sync: "failed"` で保存済みと分かります。 `status --json` は診断の取得に成功すれば 0 を返します。設定の不備は `diagnostics` 内の状態やエラー項目で確認してください。
+
 ### GUIの予定管理（S）
 
 | キー | 操作 |
@@ -224,7 +241,35 @@ chmod 600 schedule.json               # 本人だけが読み書きできるよ�
 ./att --help
 ./att user --help
 ./att schedule --help
+./att log --help
 ```
+
+<a id="automation-cli"></a>
+
+## ボットなどからの実行
+
+```sh
+ATTENDANCE_NO_UPDATE=1 NO_COLOR=1 att --check 642 --json
+ATTENDANCE_NO_UPDATE=1 NO_COLOR=1 att 642 --json
+att schedule today --json
+att log --limit 5 --json
+```
+
+出席の `--json` は既定ユーザーを使い、教室番号と Keychain の保存パスワードが必要です。対話入力は行いません。 `--ui`、`--demo`、`--scheduled`、`--user` とは併用できません。プログラムからは引数リストで渡し、標準入力に `DEVNULL` を指定できます。
+
+`--json` の標準出力は UTF-8 の JSON オブジェクト 1 個と末尾の改行です。メッセージは標準エラー出力に出ます。終了コードは成功 0、失敗 1、Ctrl+C による中断 130 です。JSON の `ok` は処理の成否を表し、失敗時の `error` に `type` と `message` が入ります。出席できたかどうかは `status` で判定します。
+
+| 出席結果の `status` | 意味 |
+| --- | --- |
+| `registered` | 出席登録成功 |
+| `already` | 出席済み |
+| `not_open` | 出席受付対象なし |
+| `not_enrolled` | 履修登録なし |
+| `needs_review` | 仮登録の可能性など、画面の確認が必要 |
+| `checked` | 確認のみで終了 |
+| `error` | 実行失敗または中断 |
+
+`att log [--limit N] [--json]` は直近の実行を新しい順に表示します。件数は既定 10、最大 100 です。JSON の `entries` には起動日時 `started_at`、結果 `result`、失敗の種別と理由 `error`、秒単位の所要時間 `duration_seconds` が入ります。ユーザーが判別できる行は既定ユーザーの分を使います。ユーザー情報を持たない旧ログも含みます。
 
 <a id="tests"></a>
 

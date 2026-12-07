@@ -12,7 +12,7 @@ from .room import RoomError, normalize_room_digits, parse_room
 from .scheduler import (
     WEEKDAYS, ScheduleError, agent_installed, calendar_intervals, install_agent,
     load_schedule, next_scheduled_run, registration_time, remove_agent, save_schedule,
-    schedule_data, valid_time, update_schedule, validate_schedule,
+    schedule_data, sync_saved_schedule, valid_time, update_schedule, validate_schedule,
     schedule_digest, schedule_lock,
 )
 from .terminal_layout import prefix_text, fit_text, text_width, wrap_text
@@ -170,10 +170,7 @@ class SchedulePanel:
     def _sync_agent(base, schedule) -> bool:
         """有効な授業があれば LaunchAgent を更新し、なければ削除する。失敗時は False を返す。"""
         try:
-            if calendar_intervals(schedule["courses"]):
-                install_agent(base, schedule)
-            else:
-                remove_agent(base)
+            sync_saved_schedule(base, schedule, install=install_agent, remove=remove_agent)
             return True
         except (ScheduleError, OSError):
             return False
@@ -239,6 +236,7 @@ class SchedulePanel:
                         }
                     schedule = validate_schedule(restored)
                     save_schedule(path, restored)
+                    synced = self._sync_agent(base, schedule) if should_sync else True
             except (ScheduleError, OSError) as exc:
                 return {
                     "data": current_data,
@@ -247,7 +245,6 @@ class SchedulePanel:
                     "undo_state": state,
                     "index": current_index,
                 }
-            synced = self._sync_agent(base, schedule) if should_sync else True
             installed = agent_installed(base)
             if should_sync and not synced:
                 action = "Iで停止→再開" if active else "Iで開始"
@@ -321,7 +318,7 @@ class SchedulePanel:
                 has_enabled = bool(calendar_intervals(schedule["courses"]))
                 changed = before_data is not None and candidate != before_data
                 disk_sha256 = schedule_digest(path)
-            synced = self._sync_agent(base, schedule) if active else True
+                synced = self._sync_agent(base, schedule) if active else True
             installed = agent_installed(base)
             restore_active = bool(active and synced and not installed and not has_enabled)
             if changed:

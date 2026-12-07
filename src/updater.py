@@ -1228,11 +1228,13 @@ def run_application(base, argv=None, *, use_runtime=False):
     code_dir = Path(base)
     log_target = code_dir
     scheduled = "--scheduled" in argv
+    options = argv[:argv.index("--")] if "--" in argv else argv
+    machine = "--json" in options and argv[0] not in {"update", "user"}
     homebrew = managed_by_homebrew()
-    automatic = (not os.environ.get("ATTENDANCE_NO_UPDATE") and not scheduled
+    automatic = (not os.environ.get("ATTENDANCE_NO_UPDATE") and not scheduled and not machine
                  and "--demo" not in argv and "--help" not in argv and "-h" not in argv
                  and "--version" not in argv
-                 and (not argv or argv[0] not in {"update", "user", "schedule"}))
+                 and (not argv or argv[0] not in {"update", "user", "schedule", "log"}))
     manual_update = bool(not homebrew and argv and argv[0] == "update"
                          and not any(flag in argv for flag in ("--help", "-h", "--notes")))
     no_workspace = any(flag in argv for flag in ("--help", "-h", "--version", "--demo"))
@@ -1293,13 +1295,23 @@ def run_application(base, argv=None, *, use_runtime=False):
                             if manual_update:
                                 code = 1
             return code
-    except (UpdateError, OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
-        message = update_failure_message(exc)
-        print(message, file=sys.stderr)
-        if scheduled:
-            log_scheduled_failure(log_target, type(exc).__name__, message)
-        return 1
-    except Exception as exc:
+    except (Exception, KeyboardInterrupt) as exc:
+        if machine:
+            from .cli_output import command_payload, report_error, write_json
+
+            payload = command_payload(argv)
+            message = "処理を中断しました。" if isinstance(exc, KeyboardInterrupt) else "起動に失敗しました。設定フォルダと実行環境を確認してください。"
+            code = report_error(payload, exc, message)
+            write_json(payload)
+            return code
+        if isinstance(exc, (UpdateError, OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile)):
+            message = update_failure_message(exc)
+            print(message, file=sys.stderr)
+            if scheduled:
+                log_scheduled_failure(log_target, type(exc).__name__, message)
+            return 1
+        if isinstance(exc, KeyboardInterrupt):
+            raise
         if not scheduled and not isinstance(exc, ModuleNotFoundError):
             raise
         message = scheduled_failure_message(exc)
