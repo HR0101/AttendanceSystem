@@ -132,7 +132,7 @@ def schedule_command(argv: list[str]) -> int:
     payload = command_payload(["schedule", *argv]) if machine else None
     code = 0
     try:
-        args = parser.parse_args(argv)
+        args = parser.parse_intermixed_args(argv)
         if args.action in SCHEDULE_EDIT_ACTIONS and args.value is None:
             raise CommandInputError("日付または授業の番号を指定してください。")
         if args.action not in SCHEDULE_EDIT_ACTIONS and args.value is not None:

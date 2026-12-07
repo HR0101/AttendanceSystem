@@ -196,7 +196,9 @@ class MachineCliTests(unittest.TestCase):
             self.assertEqual(skipped["agent_sync"], "updated")
             self.assertIn(date(2027, 1, 4), install.call_args.args[1]["blackout_dates"])
             before = self.schedule.stat().st_ino
-            self.assertFalse(self.invoke_json("schedule", "skip", "2027-01-04")[0]["changed"])
+            code, stdout, stderr = self.invoke("schedule", "skip", "--json", "2027-01-04")
+            self.assertEqual(code, 0, stderr)
+            self.assertFalse(json.loads(stdout)["changed"])
             self.assertEqual(before, self.schedule.stat().st_ino)
             install.assert_called_once()
             self.assertTrue(self.invoke_json("schedule", "unskip", "1-4")[0]["changed"])
