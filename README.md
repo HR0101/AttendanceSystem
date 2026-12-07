@@ -61,7 +61,14 @@ Finder からフォルダ内（Homebrew 導入時は `~/AttendanceSystem` 内）
 - [出席確認・登録](COMMANDS.md#attendance)
 - [ユーザー管理](COMMANDS.md#users)
 - [自動出席の予定・登録時刻の指定](COMMANDS.md#schedule)
+- [ボット連携・JSON 出力・実行ログ](COMMANDS.md#automation-cli)
 - [開発用テスト](COMMANDS.md#tests)
+
+### ボットなどから使う
+
+`att --check 642 --json` で出席を確認し、`att 642 --json` で登録できます。どちらも既定ユーザーの保存済みパスワードを使い、対話入力なしで動作します。標準出力は UTF-8 の JSON オブジェクト 1 個で、処理の成否は `ok`、出席結果は `status` に入ります。標準エラー出力には人向けのメッセージが出ます。
+
+`att schedule status`、`list`、`today`、`next` で自動実行の診断と予定を確認できます。`skip` / `unskip` で休講日を追加・削除し、`enable` / `disable` で授業の有効・無効を切り替えられます。これらの予定操作と、直近の実行結果を表示する `att log --limit 10` も `--json` に対応します。形式と終了コードは [コマンド・操作早見表](COMMANDS.md#automation-cli) を参照してください。
 
 <a id="自動アップデート"></a>
 

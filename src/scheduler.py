@@ -854,6 +854,15 @@ def remove_agent(base: Path) -> bool:
     return True
 
 
+def sync_saved_schedule(base: Path, schedule: dict, *, install, remove) -> str:
+    """稼働中の公式 LaunchAgent に保存済みの予定を反映する。"""
+    if calendar_intervals(schedule["courses"]):
+        install(base, schedule)
+        return "updated"
+    remove(base)
+    return "stopped"
+
+
 def agent_installed(base: Path) -> bool:
     path = agent_path()
     if not path.exists() or not _owned_agent(path, resolve_executable(base)):
