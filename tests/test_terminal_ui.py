@@ -185,6 +185,23 @@ class TerminalUITests(unittest.TestCase):
             labels = [call.args[2] for call in screen.addstr.call_args_list]
             self.assertIn(" [ スケジュール登録 S ] ", labels)
 
+    def test_color_menu_saves_selected_mode_and_cancel_preserves_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            path = base / "config.json"
+            path.write_text(json.dumps(CONFIG), encoding="utf-8")
+            screen = Mock(getmaxyx=Mock(return_value=(24, 62)))
+            screen.get_wch.side_effect = ["c", curses.KEY_UP, "\n", "c", curses.KEY_UP, "\x1b", "q"]
+            ui = AttendanceScreen(load_config(path), "TEST001", "dummy", Mock(), base=base)
+            self.assertEqual(ui.color_mode, "logo")
+            with patch("src.terminal_ui.init_colors", return_value=False) as setup:
+                self.assertEqual(ui.run(screen), 0)
+            self.assertEqual(ui.color_mode, "rainbow")
+            self.assertEqual([call.kwargs["mode"] for call in setup.call_args_list], ["logo", "rainbow"])
+            self.assertEqual(load_config(path), dict(CONFIG, ui_color_mode="rainbow"))
+            reopened = AttendanceScreen(load_config(path), "TEST001", "dummy", Mock(), base=base)
+            self.assertEqual(reopened.color_mode, "rainbow")
+
     def test_password_form_masks_both_fields_and_cancel_discards_input(self):
         ui = self.demo_screen()
         ui.open_users()
