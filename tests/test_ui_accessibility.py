@@ -166,6 +166,20 @@ class UIAccessibilityTests(unittest.TestCase):
         self.assertEqual(attrs[1], curses.A_BOLD | curses.A_REVERSE)
         self.assertEqual(attrs[2], curses.A_DIM)
 
+    def test_animated_gradient_preserves_wide_characters_and_combining_marks(self):
+        screen = Mock(getmaxyx=Mock(return_value=(24, 80)))
+        with patch.dict(os.environ, {}, clear=True), \
+                patch.multiple(curses, COLORS=256, COLOR_PAIRS=256, create=True), \
+                patch.object(curses, "color_pair", side_effect=lambda pair: pair << 8), \
+                patch.object(curses, "pair_number", side_effect=lambda attr: (attr & curses.A_COLOR) >> 8):
+            canvas = Canvas(screen, color_step=0)
+            canvas.put(0, 3, "出a\u0301席", canvas.color(1) | curses.A_REVERSE)
+            first, second = [call.args for call in screen.addstr.call_args_list]
+            self.assertEqual(first[:3], (0, 3, "出"))
+            self.assertEqual(second[:3], (0, 5, "a\u0301席"))
+            self.assertNotEqual(first[3], second[3])
+            self.assertTrue(all(attr & curses.A_REVERSE for attr in (first[3], second[3])))
+
     def test_status_and_error_banners_have_text_prefixes_at_supported_sizes(self):
         for width in (62, 80, 120):
             with self.subTest(width=width), patch.dict(os.environ, {"NO_COLOR": "1"}, clear=True):

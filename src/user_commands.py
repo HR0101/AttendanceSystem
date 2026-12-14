@@ -81,6 +81,14 @@ def save_ui_selection(base, student_ids):
         return config
 
 
+def save_ui_color_mode(base, mode):
+    path = base / "config.json"
+    with private_file_lock(path):
+        config = load_config(path)
+        config["ui_color_mode"] = mode
+        _save_private_json(path, config)
+
+
 def rename_user(base, name, new_name):
     path = base / "config.json"
     with private_file_lock(path):
