@@ -57,6 +57,10 @@ SCHEDULE = {
 }
 
 
+def fixedToday():
+    return date(2026, 10, 5)
+
+
 class SchedulerTests(unittest.TestCase):
     def test_runs_five_minutes_after_start_until_thirty_minutes(self):
         self.assertIsNone(due_course(SCHEDULE, datetime(2026, 10, 5, 14, 4)))
@@ -1374,8 +1378,9 @@ class ScheduledExecutionAndLaunchAgentTests(unittest.TestCase):
         start_check.assert_not_called()
         self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
 
+    @patch("src.scheduler._today", fixedToday)
     def test_install_agent_configures_launchagent_log_paths_and_permissions(self):
-        schedule = dict(SCHEDULE, active_until=date.today() + timedelta(days=30), courses=[dict(COURSE)])
+        schedule = dict(SCHEDULE, courses=[dict(COURSE)])
         with patch("src.scheduler.agent_path", return_value=self.plist_path), \
                 patch("src.scheduler.subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run:
             installed = install_agent(self.base, schedule)
@@ -1389,8 +1394,9 @@ class ScheduledExecutionAndLaunchAgentTests(unittest.TestCase):
         self.assertEqual(plist["StandardErrorPath"], str(log_path))
         run.assert_called_once_with(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(self.plist_path)], capture_output=True, check=False)
 
+    @patch("src.scheduler._today", fixedToday)
     def test_install_agent_bootstrap_failure_restores_previous_plist_and_logs_diagnostics(self):
-        schedule = dict(SCHEDULE, active_until=date.today() + timedelta(days=30), courses=[dict(COURSE)])
+        schedule = dict(SCHEDULE, courses=[dict(COURSE)])
         self.plist_path.parent.mkdir(parents=True)
         # 旧形式（StandardOutPath なし）の plist であっても所有判定でき、失敗時に復元される。
         previous_plist = {
@@ -1425,8 +1431,9 @@ class ScheduledExecutionAndLaunchAgentTests(unittest.TestCase):
         self.assertIn("code=5: Bootstrap failed: 5: Input/output error", log_text)
         self.assertNotIn("second-line", log_text)
 
+    @patch("src.scheduler._today", fixedToday)
     def test_install_agent_bootstrap_failure_removes_new_plist_when_none_existed(self):
-        schedule = dict(SCHEDULE, active_until=date.today() + timedelta(days=30), courses=[dict(COURSE)])
+        schedule = dict(SCHEDULE, courses=[dict(COURSE)])
         with patch("src.scheduler.agent_path", return_value=self.plist_path), \
                 patch("src.scheduler.subprocess.run", return_value=subprocess.CompletedProcess([], 1, stderr="Load failed")) as run, \
                 self.assertRaises(ScheduleError) as caught:
@@ -1438,8 +1445,9 @@ class ScheduledExecutionAndLaunchAgentTests(unittest.TestCase):
         log_text = (self.base / "logs" / "launchagent.log").read_text(encoding="utf-8")
         self.assertIn("code=1: Load failed", log_text)
 
+    @patch("src.scheduler._today", fixedToday)
     def test_install_agent_bootstrap_and_restore_both_failing_still_restores_plist_file(self):
-        schedule = dict(SCHEDULE, active_until=date.today() + timedelta(days=30), courses=[dict(COURSE)])
+        schedule = dict(SCHEDULE, courses=[dict(COURSE)])
         self.plist_path.parent.mkdir(parents=True)
         previous_data = plistlib.dumps({
             "Label": "local.attendance.tool",
@@ -1463,8 +1471,9 @@ class ScheduledExecutionAndLaunchAgentTests(unittest.TestCase):
         self.assertIn("new failed", log_text)
         self.assertIn("restore failed", log_text)
 
+    @patch("src.scheduler._today", fixedToday)
     def test_install_agent_rejects_symlink_logs_and_rotates_oversized_log(self):
-        schedule = dict(SCHEDULE, active_until=date.today() + timedelta(days=30), courses=[dict(COURSE)])
+        schedule = dict(SCHEDULE, courses=[dict(COURSE)])
         outside = self.root / "outside-dir"
         outside.mkdir()
         (self.base / "logs").symlink_to(outside)
@@ -1657,6 +1666,7 @@ class ScheduleDiagnosticsAndAgentTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("予定ファイル: NG", out)
 
+    @patch("src.scheduler._today", fixedToday)
     def test_install_and_remove_agent_show_path_and_repair_when_label_matches(self):
         old_exec = "/previous/location/att"
         self.write_plist({

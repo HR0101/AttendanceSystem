@@ -16,6 +16,7 @@ import json
 import tempfile
 import unittest
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -23,6 +24,7 @@ from src.scheduler import WEEKDAYS, ScheduleError, load_schedule, next_scheduled
 from src.terminal_ui import AttendanceScreen
 
 
+FIXED_NOW = datetime(2026, 11, 23, 10)
 DATA = {
     "active_from": "2026-09-18", "active_until": "2026-12-21", "blackout_dates": [],
     "courses": [{"weekday": "mon", "start_time": "14:00", "room": "731", "course_name": "授業", "enabled": True}],
@@ -37,8 +39,14 @@ ISOLATED_CONFIG = {
 }
 
 
+class FixedDate(date):
+    @classmethod
+    def today(cls):
+        return FIXED_NOW.date()
+
+
 def active_schedule(days_ahead=30, courses=None, blackout_dates=()):
-    today = date.today()
+    today = FixedDate.today()
     return {
         "active_from": (today - timedelta(days=7)).isoformat(),
         "active_until": (today + timedelta(days=days_ahead)).isoformat(),
@@ -47,6 +55,8 @@ def active_schedule(days_ahead=30, courses=None, blackout_dates=()):
     }
 
 
+@patch("src.schedule_ui.date", FixedDate)
+@patch("src.schedule_ui.next_scheduled_run", partial(next_scheduled_run, now=FIXED_NOW))
 class SchedulePanelTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -319,7 +329,7 @@ class SchedulePanelTests(unittest.TestCase):
             {"weekday": "fri", "start_time": "11:00", "room": "611", "course_name": "計算機工学", "enabled": True},
         ]
         self.panel.data = active_schedule(courses=courses)
-        expected_dt, expected_course = next_scheduled_run(validate_schedule(self.panel.data))
+        expected_dt, expected_course = next_scheduled_run(validate_schedule(self.panel.data), now=FIXED_NOW)
         expected_day = "月火水木金土日"[expected_dt.weekday()]
         for width in (62, 80, 120):
             with self.subTest(width=width):
@@ -348,7 +358,7 @@ class SchedulePanelTests(unittest.TestCase):
                 self.panel.handle("\x1b")
 
     def test_start_blocked_with_clear_reason_when_unrunnable(self):
-        today = date.today()
+        today = FixedDate.today()
         weekday_key = list(WEEKDAYS)[today.weekday()]
         all_blackouts = [
             (today + timedelta(days=offset)).isoformat()
@@ -441,7 +451,7 @@ class SchedulePanelTests(unittest.TestCase):
     def test_start_reconfirms_when_target_course_or_period_changes_during_confirmation(self):
         base_course = {"weekday": "mon", "start_time": "14:00", "room": "731", "course_name": "授業", "enabled": True}
         extra_course = {"weekday": "fri", "start_time": "11:00", "room": "611", "course_name": "追加授業", "enabled": True}
-        future_blackout = (date.today() + timedelta(days=20)).isoformat()
+        future_blackout = (FixedDate.today() + timedelta(days=20)).isoformat()
 
         def apply_student_id():
             self.write_config(users=[{"username": "test", "student_id": "TEST999"}], default_user="test")
@@ -458,7 +468,7 @@ class SchedulePanelTests(unittest.TestCase):
             }
 
         def apply_period():
-            self.panel.data["active_until"] = (date.today() + timedelta(days=45)).isoformat()
+            self.panel.data["active_until"] = (FixedDate.today() + timedelta(days=45)).isoformat()
             self.panel.data["blackout_dates"] = [future_blackout]
 
         def apply_enabled_count():
@@ -479,6 +489,8 @@ class SchedulePanelTests(unittest.TestCase):
                 self.assertEqual(self.panel.mode, "confirm_start")
 
                 mutate()
+                # 確定時に再読込される予定にも確認中の変更を反映する。
+                save_schedule(self.path, self.panel.data)
                 self.panel.handle("\t")
                 self.panel.handle("\n")
                 self.ui.poll()
@@ -505,6 +517,7 @@ class SchedulePanelTests(unittest.TestCase):
         self.panel.active = False
         self.panel.mode = "list"
         self.panel.data = active_schedule(courses=[copy.deepcopy(base_course)])
+        save_schedule(self.path, self.panel.data)
         course_obj = validate_schedule(self.panel.data)["courses"][0]
         with patch("src.schedule_ui.next_scheduled_run", side_effect=[(first_run, course_obj), (second_run, course_obj), (second_run, course_obj)]), \
              patch("src.schedule_ui.install_agent") as install, \
