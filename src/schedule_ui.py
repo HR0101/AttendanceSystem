@@ -753,7 +753,7 @@ class SchedulePanel:
     def draw(self, canvas):
         width, height = min(canvas.width - 6, 88), min(canvas.height - 2, 26)
         left, top = (canvas.width - width) // 2, (canvas.height - height) // 2
-        canvas.box(top, left, width, height, "自動出席の予定", canvas.color(1))
+        canvas.box(top, left, width, height, "自動出席の予定")
 
         def put(row, text, attr=0):
             canvas.put(top + row, left + 3, text, attr, width - 6)

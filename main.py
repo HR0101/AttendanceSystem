@@ -234,6 +234,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.ui:
         from src.terminal_ui import launch_ui
         return launch_ui(base, args.room, args.demo, args.check, args.user)
+    if not args.scheduled and sys.stdout.isatty():
+        from src.terminal_layout import print_logo
+
+        print_logo(sys.stdout)
     return _run_attendance_command(base, args)
 
 

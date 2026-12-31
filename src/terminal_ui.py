@@ -23,7 +23,9 @@ from .logging_utils import setup_logging
 from .room import RoomError, normalize_room_digits, parse_room
 from .scheduler import agent_installed
 from .verification import AttendanceError
-from .terminal_layout import Canvas, fit_text, init_colors, no_color_enabled, prefix_text, text_width, wrap_text
+from .terminal_layout import (
+    UI_LOGO_WIDTH, Canvas, color_gradient_enabled, fit_text, init_colors, no_color_enabled, prefix_text, text_width, wrap_text,
+)
 from .users import change_student_id_config, get_users, remove_user_config, select_user, ui_selection, valid_username
 from .text_input import TextCursor
 from .unsaved_changes import SavePrompt
@@ -31,6 +33,8 @@ from .schedule_ui import SchedulePanel
 from .updater import available_message, cached_manifest, managed_by_homebrew
 
 _UNSET = object()
+_COLOR_MODES = ("rainbow", "logo", "solid")
+_COLOR_LABELS = {"rainbow": "レインボー", "logo": "ロゴカラー", "solid": "単色"}
 
 
 class _WorkerLogger:
@@ -281,6 +285,12 @@ class AttendanceScreen:
         self.message_error = False
         self._account_notice = False
         self.use_colors = not no_color_enabled()
+        saved_mode = config.get("ui_color_mode")
+        self.color_mode = saved_mode if saved_mode in _COLOR_MODES else "logo"
+        self.color_index = 0
+        self.color_error = ""
+        self.color_gradient = False
+        self.color_motion_start = None
         self.schedule_panel = SchedulePanel(self)
         self.log_tab = 0
         self.log_offset = 0
@@ -917,6 +927,26 @@ class AttendanceScreen:
         self.log_offset = 0
         self.log_max_offset = None
 
+    def open_color_menu(self):
+        self.color_index = _COLOR_MODES.index(self.color_mode)
+        self.color_error = ""
+        self.modal = "colors"
+
+    def apply_color_mode(self):
+        mode = _COLOR_MODES[self.color_index]
+        if mode != self.color_mode:
+            if self.base is not None and not self.demo:
+                from .user_commands import save_ui_color_mode
+
+                try:
+                    save_ui_color_mode(self.base, mode)
+                except (ConfigurationError, OSError):
+                    self.color_error = "配色を保存できませんでした。"
+                    return
+            self.config["ui_color_mode"] = self.color_mode = mode
+            self.setup_colors()
+        self.modal = None
+
     def discard_modal(self):
         if self.modal == "logs":
             self.modal = self.log_parent
@@ -1045,6 +1075,14 @@ class AttendanceScreen:
             self.request_modal_back()
             return
         enter = key in ("\n", "\r", curses.KEY_ENTER)
+        if self.modal == "colors":
+            if key in ("\t", curses.KEY_DOWN, curses.KEY_UP, curses.KEY_BTAB):
+                direction = -1 if key in (curses.KEY_UP, curses.KEY_BTAB) else 1
+                self.color_index = (self.color_index + direction) % len(_COLOR_MODES)
+                self.color_error = ""
+            elif enter:
+                self.apply_color_mode()
+            return
         if self.modal == "help":
             if enter or key in ("h", "H", "?"):
                 self.modal = None
@@ -1157,7 +1195,10 @@ class AttendanceScreen:
 
     def draw(self, screen):
         screen.erase()
-        canvas = Canvas(screen, use_colors=self.use_colors)
+        color_step = 0 if self.color_gradient else None
+        if self.color_motion_start is not None:
+            color_step = int((time.monotonic() - self.color_motion_start) * 10)
+        canvas = Canvas(screen, use_colors=self.use_colors, color_step=color_step, color_mode=self.color_mode)
         height, width = canvas.height, canvas.width
         if height < 24 or width < 62:
             canvas.put(1, 1, "画面を広げてください（幅62 × 高さ24以上）。", curses.A_BOLD)
@@ -1180,24 +1221,36 @@ class AttendanceScreen:
         total = min(width - 4, 112 if wide else 78)
         left = (width - total) // 2
         main_width = total - 32 if wide else total
+        logo_left = total - UI_LOGO_WIDTH
+        # ロゴ上端は右側に寄っているので、タイトルと通知は広めに表示する。
+        header_width = total - UI_LOGO_WIDTH // 2 - 2
+        account_width = min(main_width - 1, logo_left - 2)
+        canvas.logo(0, left + logo_left)
         if self.update_version:
             update_action = "brew upgrade attendance" if managed_by_homebrew() else "att update"
-            canvas.put(0, left, prefix_text("update", f"アップデートがあります: v{self.update_version}"), canvas.color(4) | curses.A_BOLD, total)
-            canvas.put(4, left, f"内容: att update --notes / 適用: {update_action}", canvas.color(4), total)
+            canvas.put(0, left, prefix_text("update", f"アップデートがあります: v{self.update_version}"), canvas.color(1) | curses.A_BOLD, header_width)
+            canvas.put(6, left, f"内容: att update --notes / 適用: {update_action}", canvas.color(1), main_width)
         name = self.config.get("_active_username", self.student_id)
         default = select_user(self.config)
         is_default = default and default["student_id"] == self.student_id
         canvas.put(1, left, "ATTENDANCE", canvas.color(1) | curses.A_BOLD)
         canvas.put(1, left + 13, "/ 出席確認", curses.A_BOLD)
         mode = "[DEMO / 接続なし]" if self.demo else "[確認のみ]" if self.config.get("dry_run") else "[出席登録]"
-        canvas.put(1, left + total - 20, mode, canvas.color(4) | curses.A_BOLD, 20)
+        canvas.put(1, left + header_width - text_width(mode), mode, curses.A_BOLD)
         if len(self.selected_user_ids) > 1:
             names = "、".join(user["username"] for user in self.selected_users())
-            canvas.put(2, left, f"選択中 {len(self.selected_user_ids)}人: {names}", curses.A_BOLD, main_width - 1)
-            canvas.put(3, left, "U: ユーザー選択・個別結果  S: 予定  L: ログ", curses.A_DIM, main_width - 1)
+            canvas.put(2, left, f"選択中 {len(self.selected_user_ids)}人: {names}", curses.A_BOLD, account_width)
+            canvas.put(3, left, "U: 選択・結果  S: 予定  L: ログ", curses.A_DIM, account_width)
         else:
-            canvas.put(2, left, f"{name}  {'[既定]' if is_default else '[今回のユーザー]'}", curses.A_BOLD, main_width - 1)
-            canvas.put(3, left, f"学生番号 {self.student_id}  U: ユーザー  S: 予定  L: ログ", curses.A_DIM, main_width - 1)
+            canvas.put(2, left, f"{name}  {'[既定]' if is_default else '[今回のユーザー]'}", curses.A_BOLD, account_width)
+            student_label = f"学生番号 {self.student_id}"
+            shortcuts = "U: ユーザー  S: 予定  L: ログ"
+            student_with_shortcuts = f"{student_label}  {shortcuts}"
+            if text_width(student_with_shortcuts) <= account_width:
+                student_label = student_with_shortcuts
+            else:
+                canvas.put(4, left, shortcuts, curses.A_DIM, account_width)
+            canvas.put(3, left, student_label, curses.A_DIM, account_width)
         canvas.button(5, left, f"QR番号 [ {self.room or '___'} ]", self.selected == 0)
         if self.selected == 0:
             cursor = self.room_editor.sync(self.room)
@@ -1206,12 +1259,12 @@ class AttendanceScreen:
                        caret, canvas.color(1) | curses.A_REVERSE | curses.A_UNDERLINE | curses.A_BOLD, max(1, text_width(caret)))
         canvas.button(5, left + 28, "[ 更新 R ]", self.selected == 1, not self.busy)
         title, tone, detail = self.status()
-        banner_attr = canvas.color(tone) | curses.A_REVERSE
+        banner_attr = canvas.status_color(tone)
         canvas.fill(7, left, main_width, 2, banner_attr)
         canvas.put(7, left + 2, self.display_status_title(title, tone), banner_attr | curses.A_BOLD, main_width - 4)
         canvas.put(8, left + 2, detail, banner_attr, main_width - 4)
 
-        canvas.box(10, left, main_width, 7, "授業情報", canvas.color(1))
+        canvas.box(10, left, main_width, 7, "授業情報")
         course = self.values.get("授業名", "授業情報はまだ取得されていません")
         course_lines = wrap_text(course, main_width - 6)
         for index, line in enumerate(course_lines[:2]):
@@ -1226,31 +1279,33 @@ class AttendanceScreen:
         canvas.button(18, left, label, self.selected == 2, self.can_register())
         canvas.put(18, left + 27, f"最終確認 {self.updated}", curses.A_DIM, main_width - 27)
         canvas.button(19, left, "[ スケジュール登録 S ]", self.selected == 3, not self.busy)
-        canvas.put(19, left + 30, "曜日・時刻・教室を設定", curses.A_DIM, main_width - 30)
+        canvas.put(19, left + 30, f"C: 配色 [{_COLOR_LABELS[self.color_mode]}]", canvas.color(1), main_width - 30)
         is_error_message = self.message_error or (self.failed and not self._account_notice)
         display_message = prefix_text("error", self.message) if is_error_message else self.message
-        message_attr = (canvas.color(3) | curses.A_BOLD) if is_error_message else canvas.color(1)
+        message_attr = (canvas.color(3) | curses.A_BOLD) if is_error_message else 0
         for index, line in enumerate(wrap_text(display_message, main_width - 2)[:2]):
             canvas.put(20 + index, left + 1, line, message_attr, main_width - 2)
 
         if wide:
             side = left + main_width + 2
-            canvas.box(5, side, 30, 7, "操作ガイド", canvas.color(1))
-            for row, text in enumerate(("Enter  選択項目を実行", "R 更新 / U ユーザー", "S      自動出席の予定", "L      ログを表示", "H ヘルプ / Q 終了"), 6):
+            canvas.box(6, side, 30, 7, "操作ガイド")
+            for row, text in enumerate(("Enter  選択項目を実行", "R 更新 / U ユーザー", "S      自動出席の予定", "L ログ / C 配色", "H ヘルプ / Q 終了"), 7):
                 canvas.put(row, side + 2, text, width=26)
-            canvas.box(13, side, 30, min(height - 17, 14), "今回の操作履歴", canvas.color(1))
+            history_height = min(height - 17, 14)
+            canvas.box(14, side, 30, history_height, "今回の操作履歴")
             if not self.history:
-                canvas.put(15, side + 2, "まだ操作はありません", curses.A_DIM, 26)
-            for index, (stamp, qr, message) in enumerate(list(self.history)[:max(0, (min(height - 17, 14) - 2) // 3)]):
-                row = 14 + index * 3
+                canvas.put(16, side + 2, "まだ操作はありません", curses.A_DIM, 26)
+            for index, (stamp, qr, message) in enumerate(list(self.history)[:(history_height - 2) // 3]):
+                row = 15 + index * 3
                 canvas.put(row, side + 2, f"{stamp}  QR {qr}", curses.A_DIM, 26)
                 canvas.put(row + 1, side + 2, message, width=26)
         elif height >= 29:
-            canvas.box(23, left, main_width, height - 26, "今回の操作履歴", canvas.color(1))
+            canvas.box(23, left, main_width, height - 26, "今回の操作履歴")
             for index, (stamp, qr, message) in enumerate(list(self.history)[:height - 28]):
                 canvas.put(24 + index, left + 2, f"{stamp}  QR {qr}  {message}", width=main_width - 4)
-        footer = ("Tab 選択 Enter 実行 R 更新 U ユーザー S 予定 L ログ H ヘルプ Q 終了" if total >= 68
-                  else "Tab選択 Enter実行 R更新 U管理 S予定 Lログ Hヘルプ Q終了")
+        footer = "Tab 選択 Enter 実行 R 更新 U ユーザー S 予定 L ログ C 配色 H ヘルプ Q 終了"
+        if text_width(footer) > total:
+            footer = "Tab選択 ↵実行 R更新 U管理 S予定 Lログ C 配色 Hヘルプ Q終了"
         if self.busy and self.cancel_event is not None:
             footer = "中断しています… 安全な位置で停止します" if self.cancel_event.is_set() else "処理中… Esc / Q / Ctrl+C: 中断"
         elif self.save_prompt.active:
@@ -1451,7 +1506,7 @@ class AttendanceScreen:
         left = (canvas.width - width) // 2
         top = (canvas.height - height) // 2
         inner_width = max(10, width - 6)
-        canvas.box(top, left, width, height, "ログ確認", canvas.color(1))
+        canvas.box(top, left, width, height, "ログ確認")
         x = left + 3
         for index, (_, label) in enumerate(LOG_TABS):
             tab = f" {label} "
@@ -1479,6 +1534,18 @@ class AttendanceScreen:
         canvas.put(top + height - 2, left + 3, "Tab/1-3:切替 ↑↓/PgUpDn:移動 R:更新 Esc/Q:戻る", curses.A_DIM, inner_width)
 
     def draw_modal(self, canvas):
+        if self.modal == "colors":
+            width, height = 44, 10
+            left, top = (canvas.width - width) // 2, (canvas.height - height) // 2
+            canvas.box(top, left, width, height, "配色")
+            for index, mode in enumerate(_COLOR_MODES):
+                marker = ">" if index == self.color_index else " "
+                current = "  [現在]" if mode == self.color_mode else ""
+                canvas.button(top + 2 + index, left + 2, f"{marker} {_COLOR_LABELS[mode]}{current}", index == self.color_index)
+            if self.color_error:
+                canvas.put(top + 6, left + 3, prefix_text("error", self.color_error), canvas.color(3), width - 6)
+            canvas.put(top + 8, left + 3, "↑↓: 選択  Enter: 決定  Esc: 戻る", curses.A_DIM, width - 6)
+            return
         if self.modal == "schedule":
             self.schedule_panel.draw(canvas)
             return
@@ -1490,7 +1557,7 @@ class AttendanceScreen:
         height = min(canvas.height - 4, 20)
         top = (canvas.height - height) // 2
         title = {"users": "ユーザー選択・管理", "user_result": "ユーザーごとの結果", "add": "ユーザー登録", "rename": "ユーザーネームの変更", "password": "保存パスワードの変更", "student_id": "学籍番号の変更", "delete": "ユーザーの削除", "default": "既定ユーザーを変更", "help": "操作ヘルプ"}[self.modal]
-        canvas.box(top, left, width, height, title, canvas.color(1))
+        canvas.box(top, left, width, height, title)
         if self.modal == "users":
             users = get_users(self.config)
             default = select_user(self.config)
@@ -1591,9 +1658,9 @@ class AttendanceScreen:
             canvas.put(top + height - 3, left + 3, "Tab/←→で選択し、Enterで決定します。", curses.A_DIM, width - 6)
         else:
             guide = (
-                "入力: ←→で移動 / Home・End / Delete",
+                "入力: ←→・Home/End・Delete  処理中: Esc/Q で中断",
                 "Tab・↑↓: 項目  Ctrl+S: 保存  Enter: 決定",
-                "R: 更新  Esc/Q: 処理中断  U: ユーザー  S: 予定 L: ログ",
+                "R: 更新  U: ユーザー  S: 予定  L: ログ  C: 配色",
                 "ユーザー: Spaceで複数選択、Enterで保存",
                 "登録確認: Tab・←→で選択、↑↓/PgUp/PgDn一覧",
                 "パスワード: F2 または Ctrl+T で表示/非表示",
@@ -1606,12 +1673,18 @@ class AttendanceScreen:
         guide = "Esc: 戻る・保存確認  Tab/↑↓: 項目  Ctrl+S: 保存" if self.modal in ("add", "rename", "password", "student_id") else "Esc/Q: 戻る"
         canvas.put(top + height - 2, left + 3, guide, curses.A_DIM, width - 6)
 
+    def setup_colors(self):
+        self.use_colors = init_colors(mode=self.color_mode)
+        self.color_gradient = self.use_colors and color_gradient_enabled(mode=self.color_mode)
+        motion = self.color_gradient and os.environ.get("ATTENDANCE_UI_MOTION") != "0"
+        self.color_motion_start = time.monotonic() if motion else None
+
     def run(self, screen):
         try:
             curses.curs_set(0)
         except curses.error:
             pass
-        self.use_colors = init_colors()
+        self.setup_colors()
         screen.keypad(True)
         screen.timeout(100)
         try:
@@ -1680,6 +1753,8 @@ class AttendanceScreen:
                 self.open_users()
             elif key in ("s", "S"):
                 self.schedule_panel.open()
+            elif key in ("c", "C"):
+                self.open_color_menu()
             elif key in ("l", "L"):
                 self.open_logs()
             elif key in ("h", "H", "?"):
